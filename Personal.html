@@ -27,31 +27,49 @@
 </header>
 
 <main id="main-content">
-    <!-- Canoe river game (scene and controls in canoe-river.js). Once the river has loaded, the paddler
-         introduces himself in a speech bubble that holds the Start button and stays up until you start. -->
+    <!-- Canoe river (scene and controls in canoe-river.js). -->
     <section id="canoe-river" class="cr-page" aria-label="About me">
-        <div class="cr-stage" tabindex="0" aria-label="Canoe game: paddle down a river to each page of the site" aria-describedby="cr-help">
+        <div class="cr-stage" tabindex="0" aria-label="Paddle down the river to explore my personal pages" aria-describedby="cr-help">
             <canvas aria-hidden="true"></canvas>
             <div class="cr-vignette"></div>
             <div class="cr-labels" aria-hidden="true"></div>
-            <div class="cr-bubble">
-                <p>I enjoy spending time outside and with my family, preferably simultaneously. Enjoy the float or paddle down for more info on my interests and travels.</p>
-                <button type="button" class="cr-start" hidden>Start paddling</button>
+            <div class="cr-menu" hidden>
+                <div class="cr-kicker">
+                    <svg viewBox="0 0 36 24" width="36" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 15 13 3l7 8 5-6 9 10M10 7l3 2 3-2M2 19q4-3 8 0t8 0 8 0 8 0"/></svg>
+                    Autumn in the Blue Ridge
+                </div>
+                <h1>Let’s paddle.</h1>
+                <p class="cr-description">I love being outside and spending time with my family, preferably both at once. Let the current carry you or pick up a paddle. Stop along the way for my interests, travels, and favorite quotes.</p>
+                <button type="button" class="cr-start">Start paddling
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+                </button>
             </div>
             <nav class="cr-hud" aria-label="River landings"></nav>
-            <div class="cr-card"></div>
+            <div class="cr-card" aria-live="polite"></div>
             <div class="cr-touch">
                 <button type="button" data-key="left" aria-label="Steer left">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
                 </button>
+                <button type="button" data-key="back">Brake</button>
                 <button type="button" data-key="forward">Paddle</button>
                 <button type="button" data-key="right" aria-label="Steer right">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
                 </button>
             </div>
-            <button type="button" class="cr-fs" aria-label="Full screen">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-            </button>
+            <div class="cr-tools">
+                <button type="button" class="cr-pause" aria-label="Pause float" title="Pause float (P)" hidden>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path class="cr-stop" d="M6 4h4v16H6zm8 0h4v16h-4z"/><path class="cr-play" d="M6 3v18l15-9z"/></svg>
+                </button>
+                <button type="button" class="cr-view" aria-label="Paddler’s view" aria-pressed="false" title="Switch to paddler’s view (V)" hidden>
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg>
+                </button>
+                <button type="button" class="cr-sound" aria-label="River sounds" aria-pressed="false" title="Turn on river sounds" hidden>
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="cr-muted" d="m16 10 5 5m-5 0 5-5"/><path class="cr-audible" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg>
+                </button>
+                <button type="button" class="cr-fs" aria-label="Full screen" title="Full screen">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+                </button>
+            </div>
             <div class="cr-toast" role="status"></div>
             <div class="cr-fade"></div>
             <div class="cr-overlay">
@@ -65,11 +83,11 @@
         <div class="cr-below">
             <p id="cr-help">
                 <span class="cr-keys-help">
-                    <kbd class="cr-key">W</kbd> or <kbd class="cr-key">&uarr;</kbd> paddle (keep holding to go faster),
+                    Click the water to paddle toward it, <kbd class="cr-key">W</kbd> or <kbd class="cr-key">&uarr;</kbd> tap for one stroke or hold to paddle,
                     <kbd class="cr-key">A</kbd> <kbd class="cr-key">D</kbd> or <kbd class="cr-key">&larr;</kbd> <kbd class="cr-key">&rarr;</kbd> steer,
-                    <kbd class="cr-key">S</kbd> back-paddle, <kbd class="cr-key">E</kbd> go ashore, drag to look around.
+                    <kbd class="cr-key">S</kbd> back-paddle, <kbd class="cr-key">E</kbd> go ashore, <kbd class="cr-key">V</kbd> change view, <kbd class="cr-key">P</kbd> pause, drag to look around.
                 </span>
-                <span class="cr-touch-help">Hold Paddle to speed up (keep holding to go faster) and the arrows to steer, and drag the scene to look around.</span>
+                <span class="cr-touch-help">Tap the water to paddle toward it. Tap Paddle for one stroke or hold to keep going. Steer with the arrows, hold Brake to back-paddle, and drag to look around. Tap the camera for the paddler’s view.</span>
             </p>
             <nav class="cr-links" aria-label="Personal pages">
                 Skip the river:

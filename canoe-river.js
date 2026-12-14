@@ -1,4 +1,4 @@
-// Canoe river game on the Personal page: paddle down a Blue Ridge river and go ashore at the landing
+// Canoe river on the Personal page: paddle down a Blue Ridge river and go ashore at the landing
 // for each page. three.js loads from a CDN only once the section nears the screen; everything in the
 // scene (terrain, forest, water, sky, buildings, canoe) is generated here, so there are no asset files.
 (function () {
@@ -46,7 +46,6 @@
     const PADDLER_Z = 1.47;  // the stern seat, in the canoe's frame (bow toward -z)
     const STOP_RANGE = 24;   // how close to a dock before its card appears
     const IDLE_DELAY = 5;    // seconds without paddling before the canoe drifts back to the middle
-    const BOOST_DELAY = 3;   // seconds of holding paddle before the paddler digs in and the canoe goes twice as fast
     const TRIP_KEY = "canoeRiver"; // sessionStorage: the landing you went ashore at, to pick the trip back up
 
     // Fall foliage, shared by the instanced trees and the canopy shading on the far hillsides
@@ -221,7 +220,10 @@
     const labelLayer = stage.querySelector(".cr-labels");
     const card = stage.querySelector(".cr-card");
     const toastEl = stage.querySelector(".cr-toast");
-    const bubbleEl = stage.querySelector(".cr-bubble");
+    const menu = stage.querySelector(".cr-menu");
+    const pauseBtn = stage.querySelector(".cr-pause");
+    const viewBtn = stage.querySelector(".cr-view");
+    const soundBtn = stage.querySelector(".cr-sound");
     const fadeEl = stage.querySelector(".cr-fade");
     const fsBtn = stage.querySelector(".cr-fs");
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -229,25 +231,40 @@
     const lowPower = coarse || Math.min(window.screen.width, window.screen.height) < 600 || (navigator.hardwareConcurrency || 8) <= 4;
     let game = null;
 
+    const icons = {
+        camp: "M3 20 14 3M21 20 10 3M2 20h20M9 20l3-6 3 6",
+        trail: "m2 19 8-14 5 9 3-5 5 10H2zm5-9 3 2 3-2",
+        mill: "M4 17v-5q0-6 6-7v3q-3 1-3 4h3v5zm10 0v-5q0-6 6-7v3q-3 1-3 4h3v5z",
+        cabin: "M2 5h20v14H2zm0 1 10 8L22 6"
+    };
+    function landingIcon(stop) {
+        return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + icons[stop.build] + '"/></svg>';
+    }
+
     const chips = STOPS.map(function (stop, i) {
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = "cr-chip";
         chip.title = "Skip ahead to the " + stop.name + " landing";
-        chip.innerHTML = '<span class="cr-chip-num">' + (i + 1) + "</span>" + stop.name;
+        chip.innerHTML = landingIcon(stop) + stop.name;
         chip.addEventListener("click", function () {
             if (!game) return;
             game.start();
             game.jumpTo(i);
+            stage.focus({ preventScroll: true });
         });
         hud.appendChild(chip);
         return chip;
     });
 
     const labels = STOPS.map(function (stop, i) {
-        const label = document.createElement("div");
+        const label = document.createElement("button");
+        label.type = "button";
+        label.tabIndex = -1; // each landing already has a focusable button in the navigation
+        label.title = "Float to the " + stop.name + " landing";
+        label.addEventListener("click", function () { chips[i].click(); });
         label.className = "cr-label";
-        label.innerHTML = '<span class="cr-chip-num">' + (i + 1) + "</span>" + stop.name + '<span class="cr-label-dist"></span>';
+        label.innerHTML = landingIcon(stop) + stop.name + '<span class="cr-label-dist"></span>';
         labelLayer.appendChild(label);
         return { el: label, dist: label.querySelector(".cr-label-dist"), shown: "" };
     });
@@ -279,14 +296,15 @@
                 '<p class="text-xs text-gray-500 mt-1">&mdash; ' + escapeHtml(q[1]) + "</p>";
         }
         card.innerHTML =
-            '<p class="tt-kicker">Landing ' + (i + 1) + " of " + STOPS.length + " &middot; " + stop.place + "</p>" +
+            '<p class="cr-place">' + stop.place + "</p>" +
             '<h3 class="cr-card-title">' + stop.name + "</h3>" + body +
             '<p class="mt-3"><a class="cr-ashore" href="' + stop.href + '">Go ashore &rarr;</a>' +
             (coarse ? "" : ' <span class="cr-hint">or press <kbd class="cr-key">E</kbd></span>') + "</p>";
         card.classList.add("is-visible");
         if (game && game.started) {
             chips[i].classList.add("is-visited");
-            toast(stop.name + " landing ahead. " + (coarse ? "Tap Go ashore" : "Press E") + " to visit the page.");
+            clearTimeout(toastTimer);
+            toastEl.classList.remove("is-visible");
         }
     }
 
@@ -298,6 +316,7 @@
         try {
             sessionStorage.setItem(TRIP_KEY, JSON.stringify({
                 stop: i,
+                onboard: game.onboard,
                 visited: chips.map(function (chip) { return chip.classList.contains("is-visited"); }),
                 time: Date.now()
             }));
@@ -313,7 +332,7 @@
     }
     function resumeTrip(trip) {
         trip.visited.forEach(function (v, i) { if (v && chips[i]) chips[i].classList.add("is-visited"); });
-        game.resume(trip.stop);
+        game.resume(trip.stop, !!trip.onboard);
     }
     let trip = takeTrip();
     if (trip) {
@@ -328,7 +347,7 @@
             return '<a href="' + s.href + '">' + s.name + "</a>";
         }).join(" &middot; ") + "</span>";
         statusEl.classList.add("is-error");
-        bubbleEl.classList.add("is-visible", "is-static"); // no paddler to say it, so it stays up
+        menu.hidden = false;
         startBtn.hidden = true;
         hud.hidden = true;
     }
@@ -354,21 +373,21 @@
         try {
             game = await createGame(THREE, {
                 canvas: canvas, stage: stage, lowPower: lowPower, reduceMotion: reduceMotion,
-                labels: labels, bubble: bubbleEl, showStop: showStop, toast: toast, setFade: setFade, saveTrip: saveTrip
+                labels: labels, showStop: showStop, toast: toast, setFade: setFade, saveTrip: saveTrip
             });
         } catch (e) {
             console.error(e);
             return fail("Something went wrong building the river. The landings:");
         }
-        introEl.hidden = true; // the Start button now lives in the paddler's speech bubble
-        startBtn.hidden = false;
+        introEl.hidden = true;
+        soundBtn.hidden = !(window.AudioContext || window.webkitAudioContext);
         new ResizeObserver(function () { game.resize(); }).observe(stage);
         if (trip) {
             resumeTrip(trip);
             stage.classList.remove("is-resuming");
             trip = null;
         } else {
-            game.say(); // the paddler introduces himself until you start; not again on the way back from a landing
+            menu.hidden = false;
         }
         updateActive();
     }
@@ -409,6 +428,17 @@
         stage.focus({ preventScroll: true });
     }
     startBtn.addEventListener("click", begin);
+    function togglePause() {
+        if (!game) return;
+        game.togglePause();
+        stage.focus({ preventScroll: true });
+    }
+    pauseBtn.addEventListener("click", togglePause);
+    viewBtn.addEventListener("click", function () {
+        game.toggleView();
+        stage.focus({ preventScroll: true });
+    });
+    window.addEventListener("blur", function () { if (game) game.releaseKeys(); });
 
     // "Go ashore" fades out and remembers the landing before following the link
     card.addEventListener("click", function (e) {
@@ -429,14 +459,22 @@
     }
     document.addEventListener("keydown", function (e) {
         if (!game || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.code === "KeyP" && game.started && (stage.contains(e.target) || (e.target === document.body && riverInView()))) {
+            if (!e.repeat) togglePause();
+            return;
+        }
         const onStage = e.target === stage;
         if (!onStage && !(e.target === document.body && riverInView())) return;
+        if (e.code === "KeyV" && game.started && !e.repeat) game.toggleView();
         const key = KEYS[e.code];
         if (key) {
             e.preventDefault();
             if (!onStage) stage.focus({ preventScroll: true }); // so the key-up lands on the river too
-            game.start();
-            game.setKey(key, true);
+            if (!e.repeat) {
+                game.start();
+                if (game.paused) game.togglePause();
+                game.setKey(key, true);
+            }
         } else if (e.code === "KeyE" || ((e.code === "Enter" || e.code === "Space") && (onStage || !game.started))) {
             e.preventDefault();
             if (!game.started) begin();
@@ -456,17 +494,23 @@
     canvas.addEventListener("pointerdown", function (e) {
         if (!game) return;
         stage.focus({ preventScroll: true });
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, distance: 0 };
         canvas.setPointerCapture(e.pointerId);
         canvas.classList.add("is-dragging");
     });
     canvas.addEventListener("pointermove", function (e) {
         if (!drag || e.pointerId !== drag.id) return;
+        drag.distance += Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
         game.look(e.clientX - drag.x, e.clientY - drag.y);
         drag.x = e.clientX;
         drag.y = e.clientY;
     });
-    function endDrag() {
+    function endDrag(e) {
+        if (!drag || drag.id !== e.pointerId) return;
+        if (e.type === "pointerup" && e.button === 0 && drag.distance < 7 && game.started && !game.paused) {
+            const rect = canvas.getBoundingClientRect();
+            game.paddleToward((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
+        }
         drag = null;
         canvas.classList.remove("is-dragging");
     }
@@ -491,6 +535,81 @@
         btn.addEventListener("pointercancel", up);
         btn.addEventListener("lostpointercapture", up);
         btn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    });
+
+    // Synthesized current, blade splashes and hull knocks. Only create audio on an explicit click.
+    let audio = null, soundOn = false;
+    function makeAudio() {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const master = ctx.createGain();
+        master.gain.value = 0;
+        master.connect(ctx.destination);
+        const noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+        const data = noise.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        function water(frequency, volume, side) {
+            const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+            source.buffer = noise;
+            source.loop = true;
+            filter.type = "bandpass";
+            filter.frequency.value = frequency;
+            filter.Q.value = 0.65;
+            gain.gain.value = volume;
+            source.connect(filter).connect(gain);
+            if (side && ctx.createStereoPanner) {
+                const pan = ctx.createStereoPanner();
+                pan.pan.value = side;
+                gain.connect(pan).connect(master);
+            } else gain.connect(master);
+            source.start(0, Math.random() * 3);
+            return { source, filter, gain: gain.gain };
+        }
+        const stream = water(360, 0.19, 0);
+        const hiss = water(2100, 0.015, 0);
+        return {
+            enable: function (on) {
+                if (on) ctx.resume();
+                master.gain.setTargetAtTime(on ? 0.65 : 0, ctx.currentTime, 0.06);
+                if (!on) ctx.suspend();
+            },
+            flow: function (rough, speed) {
+                stream.filter.frequency.setTargetAtTime(320 + rough * 320 + 28 * speed, ctx.currentTime, 0.3);
+                hiss.gain.setTargetAtTime(0.018 + rough * 0.09 + speed * 0.009, ctx.currentTime, 0.25);
+            },
+            splash: function (side, level) {
+                const t = ctx.currentTime, spray = water(650 + Math.random() * 180, 0, side * 0.55);
+                spray.gain.linearRampToValueAtTime(level, t + 0.04);
+                spray.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+                spray.filter.frequency.exponentialRampToValueAtTime(2600, t + 0.32);
+                spray.source.stop(t + 0.5);
+            },
+            knock: function () {
+                const t = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
+                osc.frequency.setValueAtTime(134, t);
+                osc.frequency.exponentialRampToValueAtTime(75, t + 0.12);
+                gain.gain.setValueAtTime(0, t);
+                gain.gain.linearRampToValueAtTime(0.095, t + 0.012);
+                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+                osc.connect(gain).connect(master);
+                osc.start(t);
+                osc.stop(t + 0.6);
+            }
+        };
+    }
+    soundBtn.addEventListener("click", function () {
+        if (!audio) {
+            try { audio = makeAudio(); }
+            catch (e) {
+                soundBtn.hidden = true;
+                toast("River sounds aren’t available in this browser.");
+                return;
+            }
+        }
+        soundOn = !soundOn;
+        soundBtn.setAttribute("aria-pressed", String(soundOn));
+        soundBtn.title = soundOn ? "Mute river sounds" : "Turn on river sounds";
+        audio.enable(soundOn && !game.paused);
+        stage.focus({ preventScroll: true });
     });
 
     // Full screen where the browser allows it on an element (not iPhone Safari); a fixed overlay otherwise
@@ -708,7 +827,14 @@ vec3 crCanopy(vec3 p) {
                 .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCanopy = aCanopy;");
             shader.fragmentShader = shader.fragmentShader
                 .replace("#include <common>", "#include <common>\nvarying float vCanopy;\n" + CANOPY_GLSL)
-                .replace("#include <color_fragment>", "#include <color_fragment>\nif (vCanopy > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, crCanopy(vFogWorld), vCanopy);")
+                .replace("#include <color_fragment>", `#include <color_fragment>
+if (vCanopy > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, crCanopy(vFogWorld), vCanopy);
+float nearBank = (1.0 - smoothstep(32.0, 85.0, distance(cameraPosition, vFogWorld))) * smoothstep(-0.5, 0.2, vFogWorld.y);
+if (nearBank > 0.0) {
+    vec2 p = vFogWorld.xz;
+    float grit = crNoise(p * 27.0) * 0.3 + crNoise(p * 5.5) * 0.45 + crNoise(p * 1.7) * 0.25;
+    diffuseColor.rgb *= 1.0 + nearBank * (grit - 0.55) * 0.92;
+}`)
                 .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 if (vCanopy > 0.001) {
     vec2 q = vFogWorld.xz * 0.3;
@@ -783,6 +909,18 @@ if (vCanopy > 0.001) {
             const mesh = new THREE.Mesh(geo, terrainMat);
             mesh.receiveShadow = true;
             scene.add(mesh);
+
+            // Root bank vegetation in the actual mesh triangles. The coarser mobile terrain
+            // can sit several inches above or below the underlying height function.
+            function surface(x, z) {
+                const row = (RIVER.zMax - z) / (zs[0] - zs[1]);
+                const i = xs.findIndex(function (v) { return v > x; }) - 1;
+                const u = (x - xs[i]) / (xs[i + 1] - xs[i]), v = row % 1;
+                const k = (Math.floor(row) * nx + i) * 3 + 1;
+                const a = pos[k], b = pos[k + 3], c = pos[k + nx * 3], d = pos[k + nx * 3 + 3];
+                return u + v < 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+            }
+            buildBanks(surface);
         }
 
         // Layered ridgelines around the valley; the haze turns each one a paler blue than the last
@@ -955,6 +1093,50 @@ if (vCanopy > 0.001) {
                 scene.add(mesh);
                 slices.push({ mesh: mesh, z: (k + 0.5) * 75, range: range + 40, noReflect: !!noReflect });
             });
+        }
+
+        // Irregular patches of sedge and rounded stones break up the waterline.
+        function buildBanks(surface) {
+            const rng = makeRng(357), grass = [], stones = [], positions = [], colors = [];
+            for (let i = 0; i < 22; i++) {
+                const angle = rng() * Math.PI * 2, x = Math.sin(angle), z = Math.cos(angle);
+                const h = 0.34 + rng() * 0.66, w = rng() * 0.17, lean = w + 0.55 * (1.15 - h);
+                positions.push(x * w - z * 0.027, -0.08, z * w + x * 0.027,
+                    x * w + z * 0.027, -0.08, z * w - x * 0.027, x * lean, h, z * lean);
+                colors.push(0.39, 0.3, 0.21, 0.36, 0.32, 0.2, 1.4, 1.2, 0.89);
+            }
+            const tuft = new THREE.BufferGeometry();
+            tuft.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+            tuft.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+            tuft.computeVertexNormals();
+            const grasses = ["#a9984e", "#b8924d", "#808041", "#838746"];
+            const gravel = ["#877963", "#6e6556", "#89857b", "#524d41"];
+            for (const side of [-1, 1]) {
+                for (let z = RIVER.end - 50; z < RIVER.start + 60; z += 0.45 + rng() * 1.25) {
+                    const stone = rng() < 0.43;
+                    const bank = stone ? rng() * 1.6 : 0.6 + rng() * 3.8;
+                    const n = (high ? 14 : 8) * rng();
+                    const tint = (stone ? gravel : grasses)[Math.floor(rng() * 4)];
+                    for (let j = 0; j < n; j++) {
+                        const p = riverPoint(z + rng() * 2.5, side * (riverHalfWidth(z) + bank + rng() - 0.5));
+                        const y = surface(p.x, p.z);
+                        if (y < -0.08) continue;
+                        const size = stone ? 0.07 + rng() * 0.24 : 0.22 + rng() * 0.56;
+                        (stone ? stones : grass).push({ x: p.x, y, z: p.z, size, tint });
+                    }
+                }
+            }
+            const shade = new THREE.Color();
+            function scatter(height, it, matrix) {
+                const r = it.size;
+                matrix.makeRotationY(rng() * Math.PI * 2);
+                matrix.scale(_s.set(r, r * height, r * (0.75 + rng() * 0.5)));
+                matrix.setPosition(it.x, it.y, it.z);
+                return shade.set(it.tint).multiplyScalar(0.8 + rng() * 0.4);
+            }
+            const mat = atmos(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+            instanced(grass, tuft, mat, false, scatter.bind(null, 1), 80);
+            instanced(stones, new THREE.IcosahedronGeometry(1, 0), atmos(new THREE.MeshLambertMaterial()), false, scatter.bind(null, 0.62), 80);
         }
 
         // ---------- forest ----------
@@ -1369,12 +1551,20 @@ diffuseColor.rgb *= 0.45 + 0.9 * crBark;`);
             uBank: { value: color("#1d2a18") }
         }, U);
 
+        // Match the crossing wave trains in the water mesh, sampling along the keel for trim.
+        function waveHeight(x, z) {
+            return riffle(z) * (0.068 * Math.sin(1.2 * z + 0.53 * x + time * 1.7)
+                + 0.037 * Math.sin(1.86 * z - 0.78 * x + time * 2.8));
+        }
+
         const water = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
             uniforms: waterUniforms,
             transparent: true,
             vertexShader: `
 attribute vec4 aRiver;
-attribute vec3 aFlow;
+attribute vec4 aFlow;
+uniform float uTime;
+varying vec2 vSlope;
 uniform mat4 uTexMatrix;
 varying vec3 vWorld;
 varying vec4 vRiver;
@@ -1382,9 +1572,14 @@ varying vec3 vFlow;
 varying vec4 vReflUv;
 void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
+    vec2 phase = wp.z * vec2(1.2, 1.86) + wp.x * vec2(0.53, -0.78) + uTime * vec2(1.7, 2.8);
+    vec2 amp = vec2(0.068, 0.037) * aFlow.w * smoothstep(0.03, 0.45, aRiver.z);
+    wp.y += dot(amp, sin(phase));
+    vec2 slope = amp * cos(phase);
+    vSlope = vec2(dot(slope, vec2(0.53, -0.78)), dot(slope, vec2(1.2, 1.86)));
     vWorld = wp.xyz;
     vRiver = aRiver;
-    vFlow = aFlow;
+    vFlow = aFlow.xyz;
     vReflUv = uTexMatrix * wp;
     gl_Position = projectionMatrix * viewMatrix * wp;
 }`,
@@ -1401,6 +1596,7 @@ uniform vec3 uShallow;
 uniform vec3 uBank;
 varying vec3 vWorld;
 varying vec4 vRiver;   // metres across, metres downstream, depth, white water from rocks
+varying vec2 vSlope;
 varying vec3 vFlow;    // downstream direction (xz), half width
 varying vec4 vReflUv;
 
@@ -1430,7 +1626,7 @@ void main() {
            + waveSlope(q * 0.33 + vec2(0.71, -t * 0.4)) * 0.28;
     float chop = clamp(rock * 1.4 + (1.0 - smoothstep(0.2, 1.2, depth)) * 0.5, 0.0, 1.0);
     s *= 0.3 + 1.1 * chop;
-    vec2 g = s.x * across + s.y * flow;
+    vec2 g = s.x * across + s.y * flow + vSlope;
 
     // how far this water is from the hull's waterline (sin(PI) comes out a hair below zero in floats, and
     // a negative base makes pow() undefined: that drew a line across the river level with the bow)
@@ -1438,7 +1634,7 @@ void main() {
     float dHull = length(vec2(max(abs(lat) - hullW, 0.0), max(max(-hs, hs - 1.0), 0.0) * CANOE_LEN));
 
     // the canoe's wake: a bow wave peeling off each side, foam along the waterline, eddies astern
-    float speedK = clamp(uCanoeSpeed * 0.45, 0.0, 1.0);
+    float speedK = clamp(uCanoeSpeed * 0.34, 0.0, 1.2);
     float db = CANOE_LEN * 0.5 - along;
     float wake = 0.0;
     if (db > -0.3 && db < 40.0) {
@@ -1446,7 +1642,7 @@ void main() {
         float lead = smoothstep(-0.3, 0.0, db); // fades in ahead of the bow rather than starting on a hard edge
         float arm = abs(lat) - (0.05 + dbp * 0.3);
         float w = exp(-arm * arm * mix(30.0, 6.0, smoothstep(0.0, 5.0, dbp))) * exp(-dbp * 0.09) * speedK * lead;
-        wake = w * (0.3 + 0.45 * exp(-dbp * 0.8));
+        wake = w * (0.34 + 0.42 * exp(-dbp * 0.8)) * (0.68 + 0.55 * crNoise(q * 12.0 - vec2(0.0, t * 18.0)));
         g += right * sign(lat) * sin(arm * 9.0 - t * 5.0) * w * 0.4;
         float tail = db - CANOE_LEN;
         if (tail > 0.0) {
@@ -1466,12 +1662,16 @@ void main() {
         if (age < 0.0 || age > 3.2) continue;
         vec2 d = p.xz - r.xy;
         float dd = length(d), rad = 0.15 + age * 0.07;
+        if (dd > 2.6) continue;
         float k = exp(-dd * dd / (rad * rad));
         float fade = (1.0 - smoothstep(1.6, 3.2, age)) * smoothstep(0.0, 0.12, age) * abs(r.w);
         vec2 dn = d / max(dd, 0.001);
         float spiral = sin(atan(d.y, d.x) * sign(r.w) * 2.0 + dd * 22.0 - age * 5.0);
         g += d * (2.0 / (rad * rad)) * k * fade * 0.025 + dn * spiral * sqrt(k) * fade * 0.14;
-        ringFoam += smoothstep(0.3, 1.0, spiral) * k * fade * 0.3 * exp(-age * 0.9);
+        float edge = dd - 0.11 - age * 0.74;
+        float ring = exp(-edge * edge * 145.0 - age * 1.7) * fade;
+        g += dn * ring * 0.26;
+        ringFoam += smoothstep(0.3, 1.0, spiral) * k * fade * 0.72 * exp(-age * 0.9) + ring * 0.32;
     }
 
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
@@ -1506,9 +1706,10 @@ void main() {
     float lines = smoothstep(0.66, 0.8, crNoise(vec2(q.x * 3.5 + 3.0, q.y * 0.05 - t * 0.08)))
                 * smoothstep(0.4, 0.7, crNoise(vec2(q.x * 0.2 + 9.0, q.y * 0.02 - t * 0.032)))
                 * smoothstep(0.3, 1.0, depth);
-    float amount = rock + shore * 0.25 * crNoise(q * vec2(0.4, 0.15)) + wake + ringFoam + lines * 0.24;
+    float amount = rock + smoothstep(0.045, 0.105, p.y) * 0.42 + shore * 0.25 * crNoise(q * vec2(0.4, 0.15)) + wake + ringFoam + lines * 0.24;
     float lace = crNoise(q * vec2(1.3, 0.55) + vec2(0.0, -t * 1.6)) * 0.55 + crNoise(q * vec2(3.7, 2.2) + vec2(0.0, -t * 3.4)) * 0.45;
-    float foam = smoothstep(0.0, 0.3, amount * 1.2 - (1.0 - lace));
+    float flecks = crNoise(q * vec2(22.0, 14.0) - vec2(0.0, t * 22.0));
+    float foam = smoothstep(0.0, 0.32, amount * 1.2 - (1.0 - lace)) * (0.55 + 0.45 * flecks);
 
     vec3 col = mix(body, refl, fres) + spec * (1.0 - foam);
     col *= mix(0.6, 1.0, smoothstep(0.0, 0.4, dHull)); // the hull shades the water it sits in
@@ -1528,7 +1729,7 @@ void main() {
             const rows = Math.floor((RIVER.zMax - RIVER.zMin) / STEP) + 1;
             const pos = new Float32Array(rows * (ACROSS + 1) * 3);
             const riv = new Float32Array(rows * (ACROSS + 1) * 4);
-            const flo = new Float32Array(rows * (ACROSS + 1) * 3);
+            const flo = new Float32Array(rows * (ACROSS + 1) * 4);
             const sorted = foamRocks.slice().sort(function (a, b) { return a.z - b.z; });
             let dist = 0, prevX = riverX(RIVER.zMax), prevZ = RIVER.zMax;
             for (let i = 0; i < rows; i++) {
@@ -1560,9 +1761,10 @@ void main() {
                     riv[v * 4 + 1] = dist;
                     riv[v * 4 + 2] = -terrainHeight(x, z);
                     riv[v * 4 + 3] = Math.min(foam, 1.2);
-                    flo[v * 3] = -s * inv;
-                    flo[v * 3 + 1] = -inv;
-                    flo[v * 3 + 2] = hw;
+                    flo[v * 4] = -s * inv;
+                    flo[v * 4 + 1] = -inv;
+                    flo[v * 4 + 2] = hw;
+                    flo[v * 4 + 3] = riffle(z);
                 }
             }
             const index = new Uint32Array((rows - 1) * ACROSS * 6);
@@ -1577,7 +1779,7 @@ void main() {
             const geo = water.geometry;
             geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
             geo.setAttribute("aRiver", new THREE.BufferAttribute(riv, 4));
-            geo.setAttribute("aFlow", new THREE.BufferAttribute(flo, 3));
+            geo.setAttribute("aFlow", new THREE.BufferAttribute(flo, 4));
             geo.setIndex(new THREE.BufferAttribute(index, 1));
             scene.add(water);
         }
@@ -1913,11 +2115,12 @@ void main() {
                 return out.set(b * Math.sin(phi), kl + (h - kl) * Math.pow(1 - Math.cos(phi), 1.25), (0.5 - s) * CANOE_LEN);
             }
             function loft(s0, s1, inset) {
-                const NS = 40, NT = 16, pos = [], index = [], v = new THREE.Vector3();
+                const NS = 40, NT = 24, pos = [], uv = [], index = [], v = new THREE.Vector3();
                 for (let i = 0; i <= NS; i++) {
                     for (let j = 0; j <= NT; j++) {
                         section(lerp(s0, s1, i / NS), (j / NT * 2 - 1) * Math.PI / 2, inset, v);
                         pos.push(v.x, v.y, v.z);
+                        uv.push(j / NT, v.z);
                     }
                 }
                 for (let i = 0; i < NS; i++) {
@@ -1928,6 +2131,7 @@ void main() {
                 }
                 const geo = new THREE.BufferGeometry();
                 geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+                geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
                 geo.setIndex(index);
                 geo.computeVertexNormals();
                 return geo;
@@ -1955,7 +2159,21 @@ void main() {
 
             // painted skin outside, cedar planking inside
             add(canoe, loft(0, 1, 0), solid("#a1281f", 0.5, THREE.DoubleSide));
-            add(canoe, loft(0.035, 0.965, 0.012), solid("#b08c5e", 0.85, THREE.DoubleSide));
+            // Follow the loft with long cedar strips, so the grain narrows toward the ends.
+            const cedar = atmos(new THREE.MeshStandardMaterial({
+                color: color("#cf965c"), roughness: 0.53, side: THREE.DoubleSide
+            }), "cedar", function (shader) {
+                shader.vertexShader = "varying vec2 vBoard;\n" + shader.vertexShader.replace(
+                    "#include <begin_vertex>", "#include <begin_vertex>\nvBoard = uv;");
+                shader.fragmentShader = "varying vec2 vBoard;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+                    float plank = vBoard.x * 23.0;
+                    float edge = abs(fract(plank) - 0.5);
+                    float grain = crNoise(vec2(16.0 * plank + 2.1 * sin(vBoard.y * 3.4 + plank), vBoard.y * 4.0));
+                    float line = smoothstep(0.448, 0.499, edge) * (1.0 - smoothstep(0.04, 0.28, fwidth(plank)));
+                    diffuseColor.rgb *= (0.84 + 0.31 * crHash(vec2(floor(plank), 5.0))) * (0.86 + 0.28 * grain - 0.52 * line);
+                `);
+            });
+            add(canoe, loft(0.035, 0.965, 0.012), cedar);
 
             const k = new Kit();
             for (const side of [-1, 1]) {
@@ -2000,7 +2218,8 @@ void main() {
                     for (const side of [-1, 1]) k.cyl(0.008, canoeSheer(s) - y, "#8a7a5a", side * hb * 0.86, (canoeSheer(s) + y) / 2, z + dz, 0, 0, 0, 6);
                 }
                 for (const side of [-1, 1]) k.box(0.036, 0.028, depth, "#a98458", side * 0.19, y, z);
-                k.box(0.35, 0.01, depth - 0.03, "#d9c9a0", 0, y + 0.004, z);
+                for (let i = -8; i <= 8; i++) k.box(0.014, 0.006, depth, "#d9c9a0", i * 0.02, y, z);
+                for (let i = -5; i <= 5; i++) k.box(0.37, 0.006, 0.013, "#bfa577", 0, y + 0.005, z + i * 0.02);
             };
             seat(0.2, 0.1, 0.26);
             seat(0.78, 0.11, 0.24);
@@ -2008,15 +2227,26 @@ void main() {
             for (const t of [[0.5, 0.09, 0.03], [0.36, 0.05, 0.024]]) {
                 k.box(canoeHalfBeam(t[0]) * 1.96, t[2], t[1], "#a98458", 0, canoeSheer(t[0]) - 0.02, (0.5 - t[0]) * CANOE_LEN);
             }
-            k.cyl(0.17, 0.5, "#d9a21b", 0, 0.04, -1.1, 0, 0.4, Math.PI / 2, 12); // dry bag in the bow
             canoe.add(k.build());
 
-            // A few pieces of gear give the boat the feeling of an actual day on the river.
+            // Lashed dry bag just aft of the bow seat, with webbing and a rolled closure.
             const gear = new Kit();
-            gear.box(0.025, 0.025, 0.53, "#504838", 0, 0.22, -1.1, 0, 0.4, 0);
-            gear.box(0.32, 0.025, 0.025, "#504838", 0, 0.22, -1.1, 0, 0.4, 0);
-            // A coiled painter on the bow deck and small brass fasteners along the gunwales.
-            gear.add(new THREE.TorusGeometry(0.07, 0.012, 6, 20), "#d9c59c", 0, canoeSheer(0.92) + 0.034, (0.5 - 0.92) * CANOE_LEN, Math.PI / 2, 0, 0, 0);
+            const bagZ = -0.91, bagY = 0.078, gold = "#e4a432", strap = "#393631";
+            gear.cyl(0.165, 0.42, gold, 0, bagY, bagZ, 0, 0, Math.PI / 2, 24);
+            for (const side of [-1, 1]) {
+                const x = side * 0.14;
+                gear.cyl(0.169, 0.035, strap, x, bagY, bagZ, 0, 0, Math.PI / 2, 24);
+                gear.box(0.047, 0.015, 0.046, "#222829", x, bagY + 0.167, bagZ);
+                gear.cyl(0.166, 0.009, "#a96a20", side * 0.201, bagY, bagZ, 0, 0, Math.PI / 2, 24);
+            }
+            gear.box(0.038, 0.26, 0.05, gold, 0.225, bagY, bagZ);
+            gear.box(0.048, 0.23, 0.032, strap, 0.237, bagY, bagZ);
+            gear.box(0.29, 0.012, 0.028, strap, 0, bagY + 0.175, bagZ);
+            // Coiled painter on the sloping foredeck.
+            for (let i = 0; i < 4; i++) {
+                gear.add(new THREE.TorusGeometry(0.044 + i * 0.015, 0.008, 6, 28), "#dbc799",
+                    0, canoeSheer(0.935) + 0.037, (0.5 - 0.935) * CANOE_LEN, Math.PI / 2 + 0.36, 0, 0);
+            }
             for (const side of [-1, 1]) for (const s of [0.18, 0.35, 0.5, 0.65, 0.82]) {
                 gear.add(new THREE.SphereGeometry(0.018, 6, 4), "#d4b878", side * canoeHalfBeam(s), canoeSheer(s) + 0.025, (0.5 - s) * CANOE_LEN, 0, 0, 0, 0);
             }
@@ -2272,18 +2502,38 @@ void main() {
         // ---------- game state ----------
 
         const boat = { x: 0, z: 0, yaw: 0, vx: 0, vz: 0, w: 0, speed: 0 };
-        const stroke = { phase: 0, side: 1, sideS: 1, act: 0, reverse: 0, wasIn: false };
+        const stroke = { phase: 0, side: 1, sideS: 1, act: 0, reverse: 0, wasIn: false, drive: 0, sweep: 0, queued: 0 };
         const keys = { forward: false, back: false, left: false, right: false };
-        const cam = { yaw: 0, x: 0, z: 0, dragYaw: 0, dragPitch: 0, lastLook: -10 };
+        const cam = { yaw: 0, x: 0, z: 0, dragYaw: 0, dragPitch: 0, shoreYaw: 0, intro: 1, lastLook: -10 };
         let started = false, active = false, raf = 0, lastTime = 0, time = 0;
-        let manualTimer = 0, thrS = 0, steerS = 0, pullS = 0, bump = 0, holdTime = 0, boost = 1, surge = 0;
+        let manualTimer = 0, pullS = 0, bump = 0, effort = 0, surge = 0;
+        let paused = false, onboard = false, aimYaw = null;
         let currentStop = -1, busy = false;
 
         function currentAt(x, z) {
             const s = riverSlope(z), inv = 1 / Math.sqrt(1 + s * s), hw = riverHalfWidth(z);
             const o = clamp((x - riverX(z)) * inv / hw, -1, 1);
-            const speed = (CURRENT + 1.0 * riffle(z)) * (1 - 0.5 * o * o);
-            return { x: -s * inv * speed, z: -inv * speed };
+            const rough = riffle(z);
+            // The tongue of fast water wanders across the channel. Sheltered water near the bank
+            // moves slowly, and the stream splits at the upstream face of each exposed rock.
+            const lane = o - 0.19 * rough * Math.sin(z * 0.14);
+            let speed = (CURRENT + 1.15 * rough) * (1 - 0.59 * Math.min(1, lane * lane));
+            let across = rough * 0.28 * Math.sin(z * 0.34 + x * 0.44) * (1 - o * o);
+            const bucket = Math.floor(z / 10);
+            for (let i = bucket - 1; i <= bucket + 1; i++) {
+                const list = obstacleSlices.get(i);
+                if (!list) continue;
+                for (const rock of list) {
+                    const dx = x - rock.x, dz = z - rock.z;
+                    if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
+                    const side = (dx - dz * s) * inv, ahead = (dz + dx * s) * inv;
+                    const width = rock.r + 0.85;
+                    const weight = Math.exp(-(side * side + 0.26 * ahead * ahead) / (width * width));
+                    across += clamp(ahead * side, -1, 1) * weight * 0.8;
+                    if (ahead < 0) speed *= 1 - weight * 0.85;
+                }
+            }
+            return { x: (-s * speed + across) * inv, z: (-speed - s * across) * inv };
         }
 
         function placeBoat(z, x) {
@@ -2293,7 +2543,16 @@ void main() {
             const c = currentAt(boat.x, boat.z);
             boat.vx = c.x;
             boat.vz = c.z;
-            boat.w = 0;
+            boat.w = boat.speed = 0;
+            cam.dragYaw = cam.dragPitch = cam.shoreYaw = 0;
+            cam.intro = started ? 0 : 1;
+            cam.lastLook = -10;
+            manualTimer = pullS = bump = effort = surge = 0;
+            stroke.phase = stroke.drive = stroke.sweep = stroke.queued = stroke.act = stroke.reverse = 0;
+            stroke.sideS = stroke.side = 1;
+            stroke.wasIn = false;
+            for (const r of ripples) r.z = -10;
+            releaseKeys();
             cam.yaw = boat.yaw;
             cam.x = boat.x;
             cam.z = boat.z;
@@ -2343,12 +2602,16 @@ void main() {
             if (vn < 0) {
                 boat.vx -= nx * vn * 1.25;
                 boat.vz -= nz * vn * 1.25;
+                if (soundOn && vn < -0.9 && bump < 0.2) {
+                    audio.knock();
+                    audio.splash(-(nx * rx + nz * rz), 0.4);
+                }
                 bump = Math.max(bump, Math.min(1, -vn * 0.6));
             }
             boat.w -= a * (rx * nx + rz * nz) * pen * 3;
         }
 
-        function stepBoat(dt, thr, steer, power, pull) {
+        function stepBoat(dt, steer, power, pull) {
             const fx = -Math.sin(boat.yaw), fz = -Math.cos(boat.yaw), rx = Math.cos(boat.yaw), rz = -Math.sin(boat.yaw);
             const c = currentAt(boat.x, boat.z);
             if (pull > 0) {
@@ -2360,36 +2623,76 @@ void main() {
             }
             const relX = boat.vx - c.x, relZ = boat.vz - c.z;
             const along = relX * fx + relZ * fz, lat = relX * rx + relZ * rz;
-            // boost 2 takes about 4.3x the thrust to double the top speed against the drag below
-            const thrust = thr * (thr > 0 ? 1.9 * Math.pow(boost, 2.1) : 1.6) * power;
-            const aAlong = thrust - 0.3 * along - 0.09 * along * Math.abs(along);
+            const thrust = stroke.drive * (stroke.drive > 0 ? 1.38 + effort * 0.55 : 1.65) * power;
+            const aAlong = thrust - 0.24 * along - 0.125 * along * Math.abs(along);
             const aLat = -2.2 * lat; // the hull resists sliding sideways
             boat.vx += (fx * aAlong + rx * aLat) * dt;
             boat.vz += (fz * aAlong + rz * aLat) * dt;
-            // steering bites harder with way on; with no input the hull slowly settles into the current
-            const bite = 0.45 + 0.55 * Math.min(1, Math.abs(along) / 2);
-            const settle = steer === 0 ? wrapAngle(riverYaw(boat.z) - boat.yaw) * 0.25 : 0;
-            boat.w += (steer * 1.5 * bite + settle - 1.9 * boat.w) * dt;
+            // A sweep kicks the bow around. The blade also acts as a rudder with way on.
+            const bite = 0.72 + 0.28 * Math.min(1, Math.abs(along) / 2);
+            const diff = wrapAngle(riverYaw(boat.z) - boat.yaw);
+            const settle = steer ? 0 : diff * (0.88 + pull * 1.5);
+            const turn = steer * bite * (1.85 + 0.42 * power);
+            const phase = stroke.phase;
+            const pry = phase > 0.44 && phase < 0.62 ? Math.sin(Math.PI * (phase - 0.44) / 0.18) ** 2 : 0;
+            const paddleYaw = stroke.sideS * stroke.drive * (power * 0.16 - 1.78 * pry);
+            boat.w += (turn + paddleYaw + settle - 3.2 * boat.w) * dt;
             boat.yaw += boat.w * dt;
+            const prevZ = boat.z;
             boat.x += boat.vx * dt;
             boat.z += boat.vz * dt;
+            // Allow manoeuvring upriver at the put-in, but stay inside the generated valley.
+            if (boat.z > RIVER.start + 25) {
+                boat.z = RIVER.start + 25;
+                boat.vz = Math.min(0, boat.vz);
+            }
+            boat.yaw += (riverYaw(boat.z) - riverYaw(prevZ)) * (steer ? 0.3 : 0.84);
             collide();
             boat.speed = Math.max(0, along);
         }
 
-        // Before Start: holds the centre of the channel (where no boulders sit) at an easy pace
-        function autopilotInput() {
-            const look = 14 + 2.5 * Math.hypot(boat.vx, boat.vz);
-            const p = riverPoint(boat.z - look, 0);
-            const desired = Math.atan2(-(p.x - boat.x), -(p.z - boat.z));
-            return { thr: 0.3, steer: clamp(wrapAngle(desired - boat.yaw) * 2.4 - boat.w * 0.8, -1, 1) };
+        function releaseKeys() {
+            for (const k in keys) keys[k] = false;
+            stroke.queued = 0;
+            aimYaw = null;
+            for (const button of stage.querySelectorAll(".cr-touch .is-down")) button.classList.remove("is-down");
         }
 
-        // Paddle stroke: the blade is planted, pulled back to the hip and turned out in a J, then feathered
-        // and swung forward. The thrust comes in the pull, and averages 1 over the cycle.
-        function strokePower() {
-            const p = (stroke.phase - 0.04) / 0.46;
-            return 0.6 + (p > 0 && p < 1 ? 1.74 * Math.pow(Math.sin(Math.PI * p), 2) : 0);
+        // Commit to one catch, pull and recovery on a tap. Holding repeats the stroke. A
+        // backstroke can interrupt a pull immediately, and steering alone makes a wide sweep.
+        function paddle(dt) {
+            const drive = Number(keys.forward) - Number(keys.back);
+            let steer = Number(keys.left) - Number(keys.right);
+            if (aimYaw !== null) {
+                const error = wrapAngle(aimYaw - boat.yaw) - boat.w * 0.3;
+                if (steer || drive || Math.abs(error) < 0.025) aimYaw = null;
+                else steer = clamp(error * 4, -1, 1);
+            }
+            if (drive || steer || stroke.queued) manualTimer = IDLE_DELAY;
+            else manualTimer = Math.max(0, manualTimer - dt);
+            pullS = damp(pullS, manualTimer <= 0 ? 1 : 0, 1.5, dt);
+            effort = damp(effort, drive > 0 ? 1 : 0, drive ? 0.75 : 1.7, dt);
+
+            const requested = stroke.queued || drive;
+            const idle = !stroke.drive && !stroke.sweep;
+            if (idle || (requested && requested !== stroke.drive)) {
+                stroke.drive = requested;
+                stroke.queued = 0;
+                stroke.sweep = steer;
+                stroke.phase = 0;
+            }
+            const moving = stroke.drive || stroke.sweep;
+            if (steer) stroke.side = Math.sign(steer) * (stroke.drive < 0 ? -1 : 1);
+            stroke.sideS = damp(stroke.sideS, stroke.side, 10, dt);
+            stroke.reverse = damp(stroke.reverse, stroke.drive < 0 ? 1 : 0, 12, dt);
+            stroke.act = damp(stroke.act, moving ? 1 : 0, moving ? 15 : 5, dt);
+            if (moving) stroke.phase += dt * (0.8 + effort * 0.22);
+            // The blade only delivers force while submerged. The J correction comes at the hip.
+            const ph = (stroke.phase - 0.065) / 0.42;
+            const power = ph > 0 && ph < 1 ? 4.76 * Math.sin(Math.PI * ph) ** 2 * Math.abs(stroke.sideS) * stroke.act : 0;
+            stepBoat(dt, steer, power, pullS);
+            surge = damp(surge, (power - 1) * stroke.drive * 0.55, 7, dt);
+            if (stroke.phase >= 1) stroke.phase = stroke.drive = stroke.sweep = 0;
         }
 
         // One forward stroke on the right as key poses round the cycle, mirrored for the left:
@@ -2427,11 +2730,12 @@ void main() {
         const _reach = new THREE.Vector3(), _hAxis = new THREE.Vector3(), _palm = new THREE.Vector3(), _wrist = new THREE.Vector3(), _hx = new THREE.Vector3();
 
         function posePaddler() {
-            const sg = stroke.sideS, act = stroke.act, dig = 0.75 + 0.25 * boost; // digging in: a longer reach
+            const sg = stroke.sideS, act = stroke.act, dig = 1 + 0.15 * effort; // digging in: a longer reach
             const k = sampleStroke(stroke.phase);
             const swap = 1 - Math.min(1, Math.abs(sg)); // changing sides, the paddle is lifted across ahead of him
             // back-paddling runs the blade the other way along the same path
             _bladeT.set(sg * k[0], k[1], PADDLER_Z + lerp(k[2], -0.52 - k[2], stroke.reverse));
+            if (stroke.sweep && !stroke.drive) _bladeT.x += sg * 0.32 * Math.sin(stroke.phase * Math.PI);
             _grip.set(sg * k[3], k[4], PADDLER_Z + k[5]);
             // at rest the paddle lies across the gunwales
             _rest.set(sg * 0.75, 0.29, PADDLER_Z - 0.30);
@@ -2499,10 +2803,13 @@ void main() {
             // whirlpools, one off each edge of the blade, turning opposite ways
             _blade.copy(_grip).addScaledVector(_dir, BLADE_C);
             canoe.localToWorld(_blade);
-            const inWater = _blade.y < 0.04 && act > 0.4;
+            const inWater = _blade.y < 0.04 + waveHeight(_blade.x, _blade.z) && act > 0.4;
             if (inWater && !stroke.wasIn) {
+                if (soundOn) audio.splash(sg, 0.34);
+                addRipple(_blade.x, _blade.z, sg * 0.75);
                 for (let i = 0; i < 4; i++) sprayAt(_blade, 0.6);
             } else if (!inWater && stroke.wasIn) {
+                if (soundOn) audio.splash(sg, 0.14);
                 const rx = Math.cos(boat.yaw) * 0.12, rz = -Math.sin(boat.yaw) * 0.12;
                 addRipple(_blade.x + rx, _blade.z + rz, 1);
                 addRipple(_blade.x - rx, _blade.z - rz, -1);
@@ -2562,7 +2869,7 @@ void main() {
                     const c = currentAt(lf.x, lf.z);
                     lf.x += c.x * dt;
                     lf.z += c.z * dt;
-                    lf.y = 0.015 + Math.sin(lf.phase * 2 + lf.rot) * 0.01;
+                    lf.y = waveHeight(lf.x, lf.z) + 0.015 + Math.sin(lf.phase * 2 + lf.rot) * 0.01;
                     lf.rot += dt * 0.15;
                     _e.set(-Math.PI / 2, 0, lf.rot);
                 }
@@ -2583,53 +2890,34 @@ void main() {
             time += dt;
             U.uTime.value = time;
 
-            const thrIn = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0), steerIn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
-            if (thrIn || steerIn) manualTimer = IDLE_DELAY;
-            else manualTimer = Math.max(0, manualTimer - dt);
-            // before Start the canoe paddles itself along; after that the current carries you until you paddle
-            const input = started ? { thr: thrIn, steer: steerIn } : autopilotInput();
-            thrS = damp(thrS, input.thr, 4, dt);
-            steerS = damp(steerS, input.steer, 6, dt);
-            pullS = damp(pullS, started && manualTimer <= 0 ? 1 : 0, 1.5, dt);
-            // keep paddling and the strokes come twice as fast and hard
-            holdTime = started && thrIn > 0 ? holdTime + dt : 0;
-            const boosting = holdTime > BOOST_DELAY;
-            boost = damp(boost, boosting ? 2 : 1, boosting ? 1.5 : 3, dt);
-
-            // paddle side follows the steering: paddling on the right turns you left
-            if (steerS > 0.35) stroke.side = 1;
-            else if (steerS < -0.35) stroke.side = -1;
-            stroke.sideS = damp(stroke.sideS, stroke.side, 4, dt);
-            stroke.act = damp(stroke.act, Math.abs(thrS) > 0.08 ? 1 : 0, 2.2, dt);
-            stroke.reverse = damp(stroke.reverse, thrS < -0.05 ? 1 : 0, 3, dt);
-            // digging in means a harder pull more than a faster one: the cadence tops out near 60 strokes a minute
-            if (stroke.act > 0.02) stroke.phase = (stroke.phase + (0.42 + 0.33 * Math.abs(thrS)) * (0.7 + 0.3 * boost) * dt) % 1;
-            const power = lerp(1, strokePower(), stroke.act);
-
-            // each pull swings the bow away from the paddle, and the J at the end of the stroke brings it back
-            const ph = stroke.phase;
-            const pullK = ph > 0.05 && ph < 0.45 ? Math.pow(Math.sin(Math.PI * (ph - 0.05) / 0.4), 2) : 0;
-            const jK = ph > 0.45 && ph < 0.62 ? Math.pow(Math.sin(Math.PI * (ph - 0.45) / 0.17), 2) : 0;
-            boat.w += stroke.sideS * stroke.act * Math.max(thrS, 0) * (pullK - 2.35 * jK) * 0.8 * dt;
-
-            const steps = Math.ceil(dt / (1 / 60));
-            for (let i = 0; i < steps; i++) stepBoat(dt / steps, thrS, input.steer, power, pullS);
+            if (started && !busy && !paused) {
+                const steps = Math.ceil(dt * 90);
+                for (let i = 0; i < steps; i++) paddle(dt / steps);
+            }
 
             // The hull answers the paddle: the bow lifts and the boat squats a little on each pull, and it
             // heels toward the paddle. On top of that, a ride over the riffles, a lean into turns, and a jolt
             // on a bump. It trims bow-high, with the paddler alone in the stern.
             bump = Math.max(0, bump - dt * 2.5);
-            surge = damp(surge, (power - 1) * stroke.act * clamp(thrS, -1, 1), 7, dt);
             const rough = riffle(boat.z);
-            canoe.position.set(boat.x, 0.014 * Math.sin(time * 1.7) + 0.008 * Math.sin(time * 2.9 + 1.3) - 0.006 * surge
-                + rough * 0.03 * Math.sin(time * 6.3) + bump * 0.03 * Math.sin(time * 40), boat.z);
+            if (soundOn) audio.flow(rough, boat.speed);
+            const dx = Math.sin(boat.yaw) * 1.45, dz = Math.cos(boat.yaw) * 1.45;
+            const bow = waveHeight(boat.x - dx, boat.z - dz), stern = waveHeight(boat.x + dx, boat.z + dz);
+            const heave = (bow + stern + 2 * waveHeight(boat.x, boat.z)) * 0.25;
+            canoe.position.set(boat.x, heave + 0.01 * Math.sin(time * 1.7) - 0.006 * surge
+                + bump * 0.03 * Math.sin(time * 40), boat.z);
             canoe.rotation.y = boat.yaw;
-            canoe.rotation.x = 0.018 + 0.014 * surge + 0.008 * Math.sin(time * 1.3) + 0.004 * Math.sin(time * 2.3 + 0.7) + rough * 0.02 * Math.sin(time * 4.1);
+            canoe.rotation.x = 0.018 + 0.014 * surge + 0.006 * Math.sin(time * 1.3) + (bow - stern) / 2.9;
             canoe.rotation.z = 0.01 * Math.sin(time * 1.1) + 0.005 * Math.sin(time * 1.9 + 2) - boat.w * 0.06
-                - stroke.sideS * 0.03 * stroke.act * (0.3 + 0.5 * (power - 0.6)) + rough * 0.025 * Math.sin(time * 5.2);
+                - stroke.sideS * 0.032 * stroke.act * (0.35 + Math.abs(surge)) + rough * 0.025 * Math.sin(time * 5.2);
             canoe.updateMatrixWorld();
             posePaddler();
             canoe.updateMatrixWorld();
+            if (boat.speed > 1.7 && Math.random() < dt * (5 + rough * 22)) {
+                _v.set(Math.random() < 0.5 ? -0.23 : 0.23, 0.06, -1.78);
+                canoe.localToWorld(_v);
+                sprayAt(_v, 0.28 + rough * 0.6);
+            }
 
             // the whirlpools drift off with the current
             for (const r of ripples) {
@@ -2682,7 +2970,8 @@ void main() {
             spray.update(dt);
             flameGlow.update(dt);
             updateLeaves(dt);
-            updateStops();
+            camera.updateMatrixWorld();
+            if (started && !busy) updateStops();
 
             if (boat.z < RIVER.end && !busy) {
                 ui.toast("That's the end of the river. Back to the put-in!", 3500);
@@ -2692,19 +2981,42 @@ void main() {
 
         function updateCamera(dt) {
             cam.yaw += wrapAngle(boat.yaw - cam.yaw) * (1 - Math.exp(-2.2 * dt));
-            if (time - cam.lastLook > 2.5) {
+            if (!drag && time - cam.lastLook > 2.5) {
                 cam.dragYaw = damp(cam.dragYaw, 0, 1.2, dt);
                 cam.dragPitch = damp(cam.dragPitch, 0, 1.2, dt);
             }
-            const sway = started || ui.reduceMotion ? 0 : 0.5 * Math.sin(time * 0.07);
+            if (started) cam.intro = ui.reduceMotion ? 0 : damp(cam.intro, 0, 3.8, dt);
+            const sway = ui.reduceMotion ? 0 : cam.intro * 0.045 * Math.sin(time * 0.17);
             // close in behind the paddler, trailing the canoe by a moment, so it is seen to surge with each stroke
             cam.x = damp(cam.x, boat.x, 6, dt);
             cam.z = damp(cam.z, boat.z, 6, dt);
-            const yaw = cam.yaw + cam.dragYaw + sway, pitch = 0.24 + cam.dragPitch, dist = 5.6;
+            // Keep the next bend visible on narrow screens as the bow yaws during a stroke.
+            const ahead = wrapAngle(riverYaw(boat.z - 10) - cam.yaw);
+            // While drifting past a landing, look toward its clearing. A drag takes over
+            // from the current angle without snapping back, and paddling restores the forward view.
+            let glance = 0;
+            if (!ui.reduceMotion && currentStop >= 0 && manualTimer <= 0 && !drag && time - cam.lastLook > 4) {
+                const site = SITES[currentStop], dz = boat.z - site.z;
+                const weight = smoothstep(-5, 6, dz) * smoothstep(26, 14, dz);
+                const angle = wrapAngle(Math.atan2(boat.x - site.x, dz) - boat.yaw);
+                glance = weight * clamp(angle, -1.05, 1.05) * (camera.aspect < 1 ? 0.93 : 0.67);
+            }
+            cam.shoreYaw = damp(cam.shoreYaw, glance, 1.65, dt);
+            const yaw = cam.yaw + cam.dragYaw + cam.shoreYaw + sway + ahead * (camera.aspect < 1 ? 0.55 : 0.25);
+            if (onboard) {
+                // Stay just ahead of the shoulders, with a level horizon as the hull heels.
+                camera.position.set(0, 1.1, PADDLER_Z - 0.025);
+                canoe.localToWorld(camera.position);
+                camera.rotation.set(-0.15 - cam.dragPitch, boat.yaw + cam.dragYaw + cam.shoreYaw, 0, "YXZ");
+                return;
+            }
+            const pitch = 0.31 - cam.intro * 0.11 + cam.dragPitch;
+            const dist = 6.85;
             const px = cam.x + Math.sin(yaw) * Math.cos(pitch) * dist, pz = cam.z + Math.cos(yaw) * Math.cos(pitch) * dist;
             const py = Math.max(0.9 + Math.sin(pitch) * dist, terrainHeight(px, pz) + 1.4, 0.7);
             camera.position.set(px, py, pz);
-            camera.lookAt(cam.x - Math.sin(yaw) * 3, 1.0, cam.z - Math.cos(yaw) * 3);
+            camera.lookAt(cam.x - Math.sin(yaw) * 3, 0.67, cam.z - Math.cos(yaw) * 3);
+            if (cam.intro > 0.001 && ui.stage.clientWidth > 850) camera.rotateY(0.24 * cam.intro);
         }
 
         function updateStops() {
@@ -2724,19 +3036,21 @@ void main() {
                 _v.copy(stopsInfo[s.i].label).project(camera);
                 const half = (label.width || 140) / 2 + 6; // keep it inside the frame
                 const x = clamp((_v.x * 0.5 + 0.5) * w, half, w - half), y = Math.max((-_v.y * 0.5 + 0.5) * h, 48);
-                const fade = smoothstep(190, 150, s.d) * smoothstep(8, 18, s.d);
+                const fade = smoothstep(115, 70, s.d) * smoothstep(STOP_RANGE, STOP_RANGE + 8, s.d);
                 const blocked = placed.some(function (p) { return Math.abs(p[0] - x) < 150 && Math.abs(p[1] - y) < 34; });
-                if (_v.z > 1 || fade <= 0.01 || blocked) {
+                if (_v.z > 1 || _v.z < -1 || fade <= 0.01 || best < STOP_RANGE || blocked) {
                     if (label.shown !== "none") {
                         label.el.style.opacity = "0";
+                        label.el.style.pointerEvents = "none";
                         label.shown = "none";
                     }
                     continue;
                 }
                 placed.push([x, y]);
                 label.el.style.opacity = fade.toFixed(2);
+                label.el.style.pointerEvents = fade > 0.35 ? "auto" : "none";
                 label.el.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px) translate(-50%,-100%)";
-                const text = Math.round(s.d / 10) * 10 + " m";
+                const text = Math.round(s.d / 5) * 5 + " m";
                 if (label.shown !== text) {
                     label.dist.textContent = text;
                     label.shown = text;
@@ -2749,35 +3063,34 @@ void main() {
             }
         }
 
+        function continueTrip() {
+            paused = false;
+            menu.hidden = true;
+            pauseBtn.hidden = viewBtn.hidden = false;
+            pauseBtn.title = "Pause float (P)";
+            pauseBtn.setAttribute("aria-label", "Pause float");
+            stage.classList.remove("is-paused");
+            stage.classList.add("is-playing");
+            setActive(onScreen && !document.hidden);
+        }
+
+        function setView(on) {
+            onboard = on;
+            viewBtn.setAttribute("aria-pressed", String(on));
+            viewBtn.title = on ? "View from behind the canoe (V)" : "Switch to paddler’s view (V)";
+            cam.dragYaw = cam.dragPitch = 0;
+            paddler.head.visible = !on;
+            camera.near = on ? 0.06 : 0.3;
+            resize();
+        }
+
         // ---------- rendering, sizing, frame loop ----------
 
-        // The speech bubble rides just above the paddler's hat, kept inside the frame; its tail stays on him.
-        // It stays up until the trip starts (or for ms milliseconds when given).
-        let bubbleTimer = 0;
-        function placeBubble() {
-            const el = ui.bubble;
-            if (!el.classList.contains("is-visible")) return;
-            _v.set(0, 1.2, PADDLER_Z);
-            canoe.localToWorld(_v).project(camera);
-            const w = ui.stage.clientWidth, h = ui.stage.clientHeight, half = el.offsetWidth / 2;
-            const x0 = (_v.x * 0.5 + 0.5) * w, x = clamp(x0, half + 8, Math.max(half + 8, w - half - 8));
-            const y = Math.max((-_v.y * 0.5 + 0.5) * h - 12, el.offsetHeight + 8);
-            el.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px) translate(-50%,-100%)";
-            el.style.setProperty("--cr-tail", clamp(x0 - x, 24 - half, half - 24).toFixed(1) + "px");
-        }
-        function say(ms) {
-            ui.bubble.classList.add("is-visible");
-            placeBubble();
-            clearTimeout(bubbleTimer);
-            if (ms) bubbleTimer = setTimeout(hush, ms);
-        }
-        function hush() {
-            clearTimeout(bubbleTimer);
-            ui.bubble.classList.remove("is-visible");
-        }
-
         function render() {
-            placeBubble();
+            if (paused && !busy) {
+                camera.updateMatrixWorld();
+                updateStops();
+            }
             sky.position.copy(camera.position);
             for (const s of slices) s.mesh.visible = Math.abs(s.z - camera.position.z) < s.range;
             renderer.shadowMap.needsUpdate = true;
@@ -2792,7 +3105,7 @@ void main() {
             const w = Math.max(1, ui.stage.clientWidth), h = Math.max(1, ui.stage.clientHeight);
             renderer.setSize(w, h, false);
             camera.aspect = w / h;
-            camera.fov = w / h < 1 ? 64 : 50;
+            camera.fov = onboard ? (w / h < 1 ? 82 : 70) : (w / h < 1 ? 64 : 50);
             camera.updateProjectionMatrix();
             reflTarget.setSize(Math.round(w * pixelRatio * 0.5), Math.round(h * pixelRatio * 0.5));
             const scale = h * pixelRatio / (2 * Math.tan(camera.fov * Math.PI / 360));
@@ -2829,7 +3142,7 @@ void main() {
 
         function frame(now) {
             raf = requestAnimationFrame(frame);
-            const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+            const dt = Math.min(0.12, Math.max(0, (now - lastTime) / 1000));
             lastTime = now;
             update(dt);
             render();
@@ -2838,9 +3151,12 @@ void main() {
 
         function setActive(on) {
             // with reduced motion, nothing moves until the visitor starts paddling
-            const run = on && (started || !ui.reduceMotion);
+            const run = on && !paused && (started || !ui.reduceMotion);
+            if (!on && soundOn && !active) audio.enable(false);
             if (run === active) return;
             active = run;
+            if (soundOn) audio.enable(run);
+            if (!run) releaseKeys();
             if (run) {
                 lastTime = performance.now();
                 raf = requestAnimationFrame(frame);
@@ -2851,13 +3167,16 @@ void main() {
 
         function jumpTo(i) {
             if (busy) return;
+            if (paused) continueTrip();
             busy = true;
             ui.setFade(true);
             setTimeout(function () {
+                currentStop = -1;
+                ui.showStop(-1);
                 if (i < 0) {
                     placeBoat(RIVER.start);
                 } else {
-                    // Arrive just upstream of the dock, inside the landing's 20 m radius.
+                    // Arrive just upstream of the dock, within reach of the landing.
                     const tip = stopsInfo[i].tip, side = STOPS[i].side;
                     const slope = riverSlope(tip.z), inv = 1 / Math.sqrt(1 + slope * slope);
                     placeBoat(tip.z + 15 * inv + side * 3 * slope * inv,
@@ -2880,10 +3199,6 @@ void main() {
             placeBoat(tip.z - 4 * inv - side * s * inv, tip.x - 4 * s * inv + side * inv);
             currentStop = i; // you've just been there, so its card stays put away
             ui.showStop(-1);
-            manualTimer = holdTime = 0;
-            thrS = steerS = 0;
-            boost = 1;
-            stroke.act = 0;
         }
 
         placeBoat(RIVER.start);
@@ -2894,21 +3209,36 @@ void main() {
 
         return {
             get started() { return started; },
+            get paused() { return paused; },
+            get onboard() { return onboard; },
             start: function () {
-                if (started) return;
+                if (started || busy) return;
                 started = true;
-                hush();
-                ui.stage.classList.add("is-playing");
-                ui.toast(coarse ? "The current carries you. Hold Paddle to go faster, and the arrows to steer."
-                    : "The current carries you. W or ↑ to paddle faster, A/D or ←/→ to steer.", 5000);
+                continueTrip();
+                ui.toast(coarse ? "Tap the water to paddle. Drag to look around. Try the camera for a seat in the canoe."
+                    : "Click the water to paddle, drag to look around, or press V for a seat in the canoe.", 5500);
+            },
+            togglePause: function () {
+                if (!started || busy) return;
+                paused = !paused;
+                stage.classList.toggle("is-paused", paused);
+                const action = paused ? "Resume float" : "Pause float";
+                pauseBtn.title = action + " (P)";
+                pauseBtn.setAttribute("aria-label", action);
                 setActive(onScreen && !document.hidden);
+                ui.toast(paused ? "Float paused. Drag to look around." : "Back on the water.", 2000);
+            },
+            toggleView: function () {
+                setView(!onboard);
+                ui.toast(onboard ? "Paddler’s view" : "View from behind the canoe", 1500);
             },
             // back from a landing's page, by a fresh load or the browser restoring this one
-            resume: function (i) {
+            resume: function (i, fromSeat) {
                 started = true;
                 busy = false;
-                ui.stage.classList.add("is-playing");
+                continueTrip();
                 pushOff(i);
+                setView(fromSeat);
                 ui.setFade(false);
                 const next = STOPS[i + 1];
                 ui.toast("Back in the canoe. " + (next ? "Next stop: " + next.name + "." : "That was the last landing. Enjoy the float!"), 4500);
@@ -2919,13 +3249,30 @@ void main() {
                 }
             },
             setActive: setActive,
-            say: say,
             resize: resize,
             jumpTo: jumpTo,
-            setKey: function (key, down) { keys[key] = down; },
-            releaseKeys: function () { for (const k in keys) keys[k] = false; },
+            setKey: function (key, down) {
+                if (paused || busy) return;
+                if (down && !keys[key] && (key === "forward" || key === "back")) {
+                    stroke.queued = key === "forward" ? 1 : -1;
+                }
+                keys[key] = down;
+            },
+            releaseKeys: releaseKeys,
+            paddleToward: function (x, y) {
+                if (busy) return;
+                // Intersect the tapped ray with the water and take one stroke toward that spot.
+                _v.set(x * 2 - 1, 1 - y * 2, 0.5).unproject(camera).sub(camera.position);
+                if (_v.y >= 0) return;
+                _v.multiplyScalar(-camera.position.y / _v.y).add(camera.position);
+                if (Math.abs(riverOffset(_v.x, _v.z)) > riverHalfWidth(_v.z)) return;
+                const yaw = Math.atan2(boat.x - _v.x, boat.z - _v.z);
+                aimYaw = boat.yaw + clamp(wrapAngle(yaw - boat.yaw), -0.58, 0.58);
+                stroke.queued = 1;
+            },
             look: function (dx, dy) {
-                cam.dragYaw -= dx * 0.006;
+                cam.dragYaw += cam.shoreYaw - dx * 0.006;
+                cam.shoreYaw = 0;
                 cam.dragPitch = clamp(cam.dragPitch + dy * 0.004, -0.22, 0.75);
                 cam.lastLook = time;
                 if (!active) {

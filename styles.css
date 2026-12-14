@@ -499,7 +499,7 @@
     }
 }
 
-/* Canoe river game (Personal page) */
+/* Canoe river (Personal page) */
 .cr-stage {
     position: relative;
     width: 100%;
@@ -621,13 +621,17 @@
     position: absolute;
     top: 0.75rem;
     left: 0.75rem;
-    right: 3.5rem;
+    right: 12rem;
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
 }
 
-.cr-hud[hidden] {
+.cr-stage [hidden] { display: none !important; }
+
+.cr-stage.is-paused :is(.cr-touch, .cr-stop),
+.cr-stage:not(.is-paused) .cr-play,
+.cr-stage:not(.is-playing) .cr-labels {
     display: none;
 }
 
@@ -636,7 +640,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.25rem 0.75rem 0.25rem 0.3rem;
+    padding: 0.45rem 0.8rem;
     border-radius: 9999px;
     font-size: 0.8rem;
     font-weight: 600;
@@ -656,23 +660,11 @@
     background: rgba(30, 58, 138, 0.9);
 }
 
-.cr-chip-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.3rem;
-    height: 1.3rem;
-    border-radius: 9999px;
-    font-size: 0.7rem;
-    font-weight: 700;
-    color: #1e3a8a;
-    background: rgba(255, 255, 255, 0.92);
+.cr-chip svg, .cr-label svg {
+    color: #ffcf88;
 }
-
-/* landings you've reached get the site's red */
-.cr-chip.is-visited .cr-chip-num {
-    color: white;
-    background: #ef4444;
+.cr-chip.is-visited {
+    background: rgba(11, 56, 60, .84);
 }
 
 .cr-label {
@@ -682,6 +674,7 @@
     font-size: 0.85rem;
     opacity: 0;
     will-change: transform, opacity;
+    pointer-events: none;
 }
 
 .cr-label::after {
@@ -720,6 +713,14 @@
     opacity: 1;
     visibility: visible;
     transform: none;
+}
+
+.cr-place {
+    color: #765026;
+    text-transform: uppercase;
+    letter-spacing: .12em;
+    font-weight: 700;
+    font-size: .7rem;
 }
 
 .cr-card-title {
@@ -765,7 +766,7 @@
     background: #f8fafc;
 }
 
-/* the loading note over the river (the Start button is in the speech bubble), gone once you start paddling */
+/* Loading and return states */
 .cr-overlay {
     position: absolute;
     inset: 0;
@@ -807,66 +808,82 @@
     }
 }
 
-/* the paddler introduces himself: a speech bubble over his head with the Start button, up until you start
-   (placed by canoe-river.js) */
-.cr-bubble {
+/* The open side of the view leaves the canoe and the channel visible. */
+.cr-menu {
     position: absolute;
-    left: 0;
-    top: 0;
-    width: max-content;
-    max-width: min(21rem, calc(100% - 1.5rem));
-    padding: 0.7rem 1rem;
-    border-radius: 1rem;
-    font-size: 0.95rem;
-    line-height: 1.4;
-    color: #1f2937;
-    background: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-    opacity: 0;
-    visibility: hidden;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 3rem 5%;
+    background: linear-gradient(90deg, rgba(6,23,32,.92), rgba(9,27,37,.68) 26%, transparent 60%);
     pointer-events: none;
-    transition: opacity 0.6s, visibility 0s 0.6s;
-    will-change: transform, opacity;
 }
 
-.cr-bubble.is-visible {
-    opacity: 1;
-    visibility: visible;
+.cr-kicker, .cr-start, .cr-tools {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+}
+
+.cr-kicker {
+    font-size: .71rem;
+    font-weight: 700;
+    letter-spacing: .17em;
+    text-transform: uppercase;
+    color: #ffcf88;
+}
+
+.cr-menu h1 {
+    font: 500 clamp(2.5rem, 5.3vw, 5.6rem)/1.12 Georgia, serif;
+    letter-spacing: -.045em;
+    margin: .65rem 0 1rem;
+}
+
+.cr-description {
+    max-width: min(33vw, 23rem);
+    line-height: 1.55;
+    color: #f7fafb;
+    text-shadow: 0 1px 4px #091b25;
+}
+
+.cr-start {
+    margin-top: 1.5rem;
+    padding: .78rem 1.25rem;
+    border-radius: .6rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: #142936;
+    background: #ffd18c;
     pointer-events: auto;
-    transition: opacity 0.6s;
 }
 
-.cr-bubble .cr-start {
-    margin: 0.65rem auto 0.1rem;
+.cr-start:hover, .cr-start:focus-visible {
+    background: #ffe5b7;
 }
 
-.cr-bubble::after {
-    content: "";
-    position: absolute;
-    left: calc(50% + var(--cr-tail, 0px));
-    bottom: -9px;
-    margin-left: -9px;
-    border: 9px solid transparent;
-    border-bottom: 0;
-    border-top-color: rgba(255, 255, 255, 0.95);
-}
-
-/* with no river to show (it failed to load), the introduction sits at the top instead */
-.cr-bubble.is-static {
-    left: 50%;
-    top: 4rem;
-    transform: translateX(-50%);
-}
-
-.cr-bubble.is-static::after {
-    display: none;
-}
-
-@media (max-width: 639px) {
-    .cr-bubble {
-        padding: 0.6rem 0.85rem;
-        font-size: 0.875rem;
+@media (max-width: 850px) and (min-height: 501px) {
+    .cr-menu {
+        justify-content: flex-start;
+        padding-top: 5.6rem;
+        background: linear-gradient(#061720ed, #091b25a8 36%, transparent 65%);
     }
+    .cr-description { max-width: 25rem; font-size: .9rem; }
+    .cr-menu h1 { margin: .35rem 0 .55rem; }
+    .cr-start { margin-top: .85rem; }
+}
+
+@media (max-height: 500px), (max-width: 850px) and (max-height: 680px) {
+    .cr-menu {
+        padding: 3.5rem 4% .45rem;
+        justify-content: flex-start;
+        background: linear-gradient(90deg, #061720ed, #091b25aa 55%, transparent);
+    }
+    .cr-kicker { display: none; }
+    .cr-menu h1 { font-size: 1.8rem; margin: 0 0 .4rem; }
+    .cr-description { font-size: .84rem; max-width: min(100%, 23rem); line-height: 1.35; }
+    .cr-start { margin-top: .65rem; padding: .55rem .75rem; font-size: .85rem; }
 }
 
 .cr-status {
@@ -896,26 +913,6 @@
     display: none;
 }
 
-.cr-start {
-    display: block;
-    padding: 0.55rem 1.5rem;
-    border-radius: 0.25rem;
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: white;
-    background: #1e3a8a;
-    transition: background-color 0.3s;
-}
-
-.cr-start[hidden] {
-    display: none;
-}
-
-.cr-start:hover,
-.cr-start:focus-visible {
-    background: #ef4444;
-}
-
 /* coming back from a landing's page skips the introduction */
 .cr-resume-note {
     display: none;
@@ -939,29 +936,55 @@
     display: flex;
 }
 
-.cr-fs {
+.cr-tools {
     position: absolute;
-    top: 0.6rem;
-    right: 0.6rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border-radius: 0.375rem;
-    background: rgba(15, 23, 42, 0.55);
-    transition: background-color 0.2s;
+    top: .6rem;
+    right: .6rem;
+    gap: .4rem;
 }
 
-.cr-fs:hover,
-.cr-fs:focus-visible {
-    background: rgba(30, 58, 138, 0.9);
+.cr-tools button {
+    display: grid;
+    place-items: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: .55rem;
+    background: rgba(7,25,36,.72);
+    border: 1px solid #ffffff38;
+}
+
+.cr-tools button[aria-pressed="true"] {
+    color: #ffcf88;
+    border-color: #ffcf8880;
+}
+
+.cr-tools button:hover, .cr-tools button:focus-visible {
+    background: #1e3a8a;
+}
+
+.cr-sound[aria-pressed="true"] .cr-muted,
+.cr-sound[aria-pressed="false"] .cr-audible { display: none; }
+
+@media (max-width: 640px) {
+    .cr-hud {
+        top: .5rem;
+        left: .5rem;
+        display: grid;
+        grid-template-columns: repeat(2, max-content);
+        gap: .25rem;
+    }
+    .cr-chip { font-size: .75rem; padding: .35rem .6rem; }
+    .cr-tools { gap: .2rem; right: .4rem; top: .45rem; }
+    .cr-tools button { width: 2.15rem; height: 2.15rem; }
+    .cr-menu { padding-top: 5.2rem; }
+    .cr-stage.is-playing .cr-tools { display: grid; grid-template-columns: repeat(2, 1fr); }
+    .cr-start { font-size: .9rem; padding: .7rem .85rem; }
 }
 
 .cr-toast {
     position: absolute;
     left: 50%;
-    top: 3.4rem;
+    top: 4.1rem;
     width: max-content; /* otherwise it only gets the half of the stage right of center, and wraps narrow */
     max-width: calc(100% - 2rem);
     padding: 0.4rem 0.9rem;
@@ -1035,8 +1058,12 @@
         display: flex;
     }
 
+    /* One thumb steers, the other paddles or brakes. */
+    .cr-touch [data-key="left"] { order: -2; }
+    .cr-touch [data-key="right"] { order: -1; margin-right: auto; }
+
     .cr-card {
-        bottom: 4.6rem;
+        bottom: 4.9rem;
     }
 
     .cr-keys-help {
@@ -1057,6 +1084,19 @@
 
     .cr-page .cr-stage {
         min-height: 15rem;
+    }
+
+    .cr-stage:not(.is-playing) .cr-hud {
+        display: flex;
+        right: 5.6rem;
+    }
+
+    .cr-menu {
+        padding-top: 3.4rem;
+    }
+
+    .cr-start {
+        padding-block: .5rem;
     }
 
     /* between the paddle buttons and the landing buttons; a long quote scrolls rather than covering them */
@@ -1087,6 +1127,16 @@
         right: 0.75rem;
         max-width: max(12rem, calc(100% - 24rem));
         transform: none;
+    }
+}
+
+@media (max-height: 500px) and (max-width: 495px) {
+    .cr-stage:not(.is-playing) .cr-hud {
+        display: none;
+    }
+
+    .cr-menu {
+        padding-top: .9rem;
     }
 }
 
@@ -1129,7 +1179,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .cr-card, .cr-overlay, .cr-bubble, .cr-toast, .cr-fade, .cr-return {
+    .cr-card, .cr-overlay, .cr-menu, .cr-toast, .cr-fade, .cr-return {
         transition: none;
     }
 
